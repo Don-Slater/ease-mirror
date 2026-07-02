@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Virtualization
 
@@ -14,7 +15,108 @@ public enum VMStability: Sendable {
         public var allOK: Bool { diagnostics.allSatisfy(\.ok) }
     }
 
-    /// Quality-first limits — install uses lighter resources to avoid freeze/panic.
+    /// Install: lighter CPU/RAM to avoid freeze/panic during ISO boot.
+    public static let installCPUCount = 2
+    public static let installMemoryGB = 2
+
+    /// Production defaults on comfortable hosts (>16 GB). Capped automatically on smaller Macs.
+    public static let productionCPUCount = 4
+    public static let productionMemoryGB = 8
+
+    public enum HostMemoryTier: Sendable {
+        case compact    // ≤8 GB — same lightweight idea as Windows-in-Parallels on a small Mac
+        case standard   // ≤16 GB
+        case comfortable
+    }
+
+    public static func hostMemoryTier() -> HostMemoryTier {
+        let hostGB = Int(hostMemoryBytes() / (1024 * 1024 * 1024))
+        if hostGB <= 8 { return .compact }
+        if hostGB <= 16 { return .standard }
+        return .comfortable
+    }
+
+    /// Default RAM for new mirrors — tier-aware so 8 GB Macs never default to 4+ GB.
+    public static func recommendedMemoryGB() -> Int {
+        switch hostMemoryTier() {
+        case .compact: return installMemoryGB   // 2 GB — only realistic daily budget on 8 GB Macs
+        case .standard: return 6
+        case .comfortable: return 8
+        }
+    }
+
+    /// Upper bound shown in the New mirror stepper.
+    public static func maximumConfigurableMemoryGB() -> Int {
+        recommendedMemoryGB()
+    }
+
+    public static func recommendedCPUCount() -> Int {
+        switch hostMemoryTier() {
+        case .compact: return installCPUCount
+        case .standard, .comfortable: return productionCPUCount
+        }
+    }
+
+    /// Run-mode RAM after tier caps (install always uses installMemoryGB).
+    public static func effectiveRunMemoryGB(for vm: VMDefinition) -> Int {
+        min(vm.memoryGB, recommendedMemoryGB())
+    }
+
+    /// Run-mode CPU after tier caps.
+    public static func effectiveRunCPUCount(for vm: VMDefinition) -> Int {
+        let minCPU = VZVirtualMachineConfiguration.minimumAllowedCPUCount
+        let maxCPU = VZVirtualMachineConfiguration.maximumAllowedCPUCount
+        let requested: Int = switch hostMemoryTier() {
+        case .compact: min(vm.cpuCount, 2)
+        case .standard: min(max(vm.cpuCount, 2), 4)
+        case .comfortable: min(max(vm.cpuCount, productionCPUCount), maxCPU)
+        }
+        return min(max(requested, minCPU), maxCPU)
+    }
+
+    /// Never allocate more than ~40% of host RAM — prevents silent VM start failure on 8 GB Macs.
+    public static func hostMemoryBytes() -> UInt64 {
+        ProcessInfo.processInfo.physicalMemory
+    }
+
+    /// Reclaimable host RAM for preflight only — never used to cap VM size.
+    public static func reclaimableMemoryBytes() -> UInt64 {
+        var stats = vm_statistics64()
+        var count = mach_msg_type_number_t(
+            MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size
+        )
+        let result = withUnsafeMutablePointer(to: &stats) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return 0 }
+        let pageSize = UInt64(vm_kernel_page_size)
+        let pages = UInt64(stats.free_count)
+            + UInt64(stats.inactive_count)
+            + UInt64(stats.purgeable_count)
+        return pages * pageSize
+    }
+
+    public static func safeMemoryBytes(requestedGB: Int, mode: VMRunMode) -> UInt64 {
+        let minMem = VZVirtualMachineConfiguration.minimumAllowedMemorySize
+        let maxMem = VZVirtualMachineConfiguration.maximumAllowedMemorySize
+        let hostCap = hostMemoryBytes() * 40 / 100
+
+        let floorGB: UInt64 = {
+            switch mode {
+            case .install: return 1
+            case .run: return 2
+            }
+        }()
+
+        let requested = UInt64(max(requestedGB, Int(floorGB))) * 1024 * 1024 * 1024
+        let capped = min(requested, hostCap)
+        let result = min(max(capped, minMem), maxMem)
+        let oneMB: UInt64 = 1024 * 1024
+        return (result / oneMB) * oneMB
+    }
+
     public static func applyQualityProfile(
         to config: VZVirtualMachineConfiguration,
         vm: VMDefinition,
@@ -22,17 +124,17 @@ public enum VMStability: Sendable {
     ) {
         let minCPU = VZVirtualMachineConfiguration.minimumAllowedCPUCount
         let maxCPU = VZVirtualMachineConfiguration.maximumAllowedCPUCount
-        let minMem = VZVirtualMachineConfiguration.minimumAllowedMemorySize
-        let maxMem = VZVirtualMachineConfiguration.maximumAllowedMemorySize
 
         switch mode {
         case .install:
-            config.cpuCount = min(max(2, minCPU), maxCPU)
-            let installMem: UInt64 = 4 * 1024 * 1024 * 1024
-            config.memorySize = min(max(installMem, minMem), maxMem)
+            config.cpuCount = min(max(installCPUCount, minCPU), maxCPU)
+            config.memorySize = safeMemoryBytes(requestedGB: installMemoryGB, mode: mode)
         case .run:
-            config.cpuCount = min(max(vm.cpuCount, minCPU), maxCPU)
-            config.memorySize = min(max(vm.memoryBytes, minMem), maxMem)
+            config.cpuCount = effectiveRunCPUCount(for: vm)
+            config.memorySize = safeMemoryBytes(
+                requestedGB: effectiveRunMemoryGB(for: vm),
+                mode: mode
+            )
         }
     }
 
@@ -41,7 +143,10 @@ public enum VMStability: Sendable {
     }
 
     public static func runGraphicsSize() -> (width: Int, height: Int) {
-        (1280, 800)
+        switch hostMemoryTier() {
+        case .compact: return (1280, 720)
+        case .standard, .comfortable: return (1280, 800)
+        }
     }
 
     public static func preflight(vm: VMDefinition, mode: VMRunMode) -> Preflight {
@@ -60,6 +165,54 @@ public enum VMStability: Sendable {
                 detail: "Requires macOS 13 or later"
             ))
         }
+
+        let hostGB = Int(hostMemoryBytes() / (1024 * 1024 * 1024))
+        let tier = hostMemoryTier()
+        items.append(Diagnostic(
+            name: "Host RAM",
+            ok: hostGB >= 8,
+            detail: {
+                switch tier {
+                case .compact:
+                    return "\(hostGB) GB Mac — light recipe: 2 GB install, \(effectiveRunMemoryGB(for: vm)) GB daily, \(effectiveRunCPUCount(for: vm)) CPUs"
+                case .standard:
+                    return "\(hostGB) GB — VM up to \(recommendedMemoryGB()) GB"
+                case .comfortable:
+                    return "\(hostGB) GB — VM up to \(recommendedMemoryGB()) GB"
+                }
+            }()
+        ))
+
+        let vmBytes: UInt64 = {
+            switch mode {
+            case .install:
+                return safeMemoryBytes(requestedGB: installMemoryGB, mode: mode)
+            case .run:
+                return safeMemoryBytes(
+                    requestedGB: effectiveRunMemoryGB(for: vm),
+                    mode: mode
+                )
+            }
+        }()
+        let hostHeadroom: UInt64 = tier == .compact ? 256 * 1024 * 1024 : 384 * 1024 * 1024
+        let minimum = vmBytes
+        let comfortable = vmBytes + hostHeadroom
+        let reclaimable = reclaimableMemoryBytes()
+        // Small slack — display rounds to one decimal GB; avoid false fail at ~2.1 vs 2 GiB.
+        let slack: UInt64 = 128 * 1024 * 1024
+        items.append(Diagnostic(
+            name: "Free RAM",
+            ok: reclaimable + slack >= minimum,
+            detail: {
+                if reclaimable + slack < minimum {
+                    return String(format: "%.1f GB reclaimable — need %.1f GB for VM; quit heavy apps or reboot", Double(reclaimable) / 1_073_741_824, Double(minimum) / 1_073_741_824)
+                }
+                if reclaimable < comfortable {
+                    return String(format: "%.1f GB reclaimable — tight for %.1f GB VM; close browsers if boot stalls", Double(reclaimable) / 1_073_741_824, Double(vmBytes) / 1_073_741_824)
+                }
+                return String(format: "%.1f GB reclaimable (VM needs %.1f GB)", Double(reclaimable) / 1_073_741_824, Double(vmBytes) / 1_073_741_824)
+            }()
+        ))
 
         let diskURL = VMPaths.diskURL(id: vm.id)
         if FileManager.default.fileExists(atPath: diskURL.path) {
@@ -134,7 +287,7 @@ public enum VMStability: Sendable {
     }
 
     public static func formatReport(_ preflight: Preflight) -> String {
-        var lines = ["Ease Mirror local VM diagnostic:"]
+        var lines = ["Ghost Mirror local VM diagnostic:"]
         for item in preflight.diagnostics {
             let mark = item.ok ? "OK" : "FAIL"
             lines.append("  [\(mark)] \(item.name) — \(item.detail)")

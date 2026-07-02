@@ -2,12 +2,15 @@ import Foundation
 
 public struct GhostCloudBridge: Sendable {
     public static let benStudioRoot: URL = {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        return home.appendingPathComponent("BenStudio", isDirectory: true)
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("BenStudio", isDirectory: true)
     }()
 
     public static func scriptsRoot() -> URL {
-        benStudioRoot.appendingPathComponent("EaseMirror/scripts", isDirectory: true)
+        guard let root = ProductBuild.scriptsRoot() else {
+            return benStudioRoot.appendingPathComponent("EaseMirror/scripts", isDirectory: true)
+        }
+        return root
     }
 
     public struct CommandResult: Sendable {
@@ -52,21 +55,27 @@ public struct GhostCloudBridge: Sendable {
         return CommandResult(exitCode: process.terminationStatus, output: output)
     }
 
-    public static func ensureGhostCloudOnMac() throws -> CommandResult {
-        let finish = benStudioRoot.appendingPathComponent("scripts/ghostcloud-remote/finish-setup.sh")
-        if FileManager.default.isExecutableFile(atPath: finish.path) {
-            return try run(executable: "/bin/bash", arguments: [finish.path])
-        }
-        return try runScript("ghost-setup-mac.sh")
-    }
-
     public static func wireShareFolderForGuest() throws {
         try VMPaths.ensureLayout()
         let share = VMPaths.shareRoot
         let scripts = scriptsRoot()
         let fm = FileManager.default
 
-        for name in ["wire-ghost-home.sh", "ghost-setup-mac.sh", "download-ubuntu-iso.sh", "ease-mirror-clipboard-guest.sh", "RUN-CLIPBOARD-IN-LINUX.sh"] {
+        var scriptNames = [
+            "ghost-mirror-clipboard-guest.sh",
+            "download-ubuntu-iso.sh",
+            "RUN-CLIPBOARD-IN-LINUX.sh",
+        ]
+        if ProductBuild.includesCloudStaging {
+            scriptNames.append(contentsOf: [
+                "wire-ghost-vault-linux.sh",
+                "SETUP-GHOST-VAULT-IN-LINUX.sh",
+                "install-vault-autostart.sh",
+                "install-ghost-vault-local.sh",
+                "wire-ghost-home.sh",
+            ])
+        }
+        for name in scriptNames {
             let src = scripts.appendingPathComponent(name)
             let dst = share.appendingPathComponent(name)
             if fm.fileExists(atPath: src.path) {
@@ -76,18 +85,20 @@ public struct GhostCloudBridge: Sendable {
             }
         }
 
-        let readme = """
-        Ease Mirror shared folder
-        =========================
-        CLIPBOARD (type once inside Linux VM):
+        let readme = customerShareReadme
+        try readme.write(to: share.appendingPathComponent("README.txt"), atomically: true, encoding: .utf8)
+    }
+
+    private static var customerShareReadme: String {
+        """
+        Ghost Mirror shared folder
+        ==========================
+        Optional clipboard sync (inside Ubuntu after install):
 
           sudo bash RUN-CLIPBOARD-IN-LINUX.sh
 
-        Ghost Home:
-
-          bash wire-ghost-home.sh
+        Ghost Mirror is a local VM only — no cloud account required.
         """
-        try readme.write(to: share.appendingPathComponent("README.txt"), atomically: true, encoding: .utf8)
     }
 
     public static func isoExists() -> Bool {
@@ -104,7 +115,28 @@ public struct GhostCloudBridge: Sendable {
                 completion(.failure(EaseMirrorError.processFailed("Download failed")))
                 return
             }
-            completion(.success(tempURL))
+            // URLSession reclaims its temp file as soon as this handler
+            // returns, so move it to an app-owned staging path synchronously
+            // BEFORE any async verification touches it.
+            let staged: URL
+            do {
+                try VMPaths.ensureLayout()
+                staged = VMPaths.isosRoot
+                    .appendingPathComponent("ubuntu-download-\(UUID().uuidString).staging")
+                try FileManager.default.moveItem(at: tempURL, to: staged)
+            } catch {
+                completion(.failure(error))
+                return
+            }
+            Task {
+                do {
+                    try await ISOVerifier.verifyDownload(at: staged)
+                    completion(.success(staged))
+                } catch {
+                    try? FileManager.default.removeItem(at: staged)
+                    completion(.failure(error))
+                }
+            }
         }
     }
 }

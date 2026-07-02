@@ -1,9 +1,11 @@
-import EaseMirrorCore
+import GhostMirrorCore
 import Foundation
 import Virtualization
 
 @main
 struct EaseMirrorCLI {
+    /// Keeps the VM engine alive while `start` blocks on RunLoop.
+    private static var sessionEngine: LinuxVMEngine?
     static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
         guard let command = args.first else {
@@ -21,10 +23,9 @@ struct EaseMirrorCLI {
                 try cmdDelete(Array(args.dropFirst()))
             case "download-iso":
                 try cmdDownloadISO()
-            case "ghost-setup":
-                try cmdGhostSetup()
-            case "cloud-provision":
-                try cmdCloudProvision(Array(args.dropFirst()))
+            case "ghost-setup", "cloud-provision":
+                print("Ghost Cloud setup is not available in this build.")
+                exit(1)
             case "paths":
                 cmdPaths()
             case "diagnose":
@@ -35,6 +36,8 @@ struct EaseMirrorCLI {
                 try cmdMarkInstalled(Array(args.dropFirst()))
             case "start":
                 try cmdStart(Array(args.dropFirst()))
+            case "boot-smoke":
+                try cmdBootSmoke(Array(args.dropFirst()))
             case "reset-install":
                 try cmdResetInstall(Array(args.dropFirst()))
             case "help", "-h", "--help":
@@ -52,21 +55,22 @@ struct EaseMirrorCLI {
 
     static func printUsage() {
         print("""
-        ease-mirror-cli — Ease Mirror command line
+        ghost-mirror-cli — Ghost Mirror command line
 
         Usage:
-          ease-mirror-cli list
-          ease-mirror-cli create <name> [--memory 8] [--disk 32]
-          ease-mirror-cli delete <uuid>
-          ease-mirror-cli download-iso
-          ease-mirror-cli ghost-setup
-          ease-mirror-cli cloud-provision <ip>
-          ease-mirror-cli paths
-          ease-mirror-cli diagnose [uuid]
-          ease-mirror-cli repair <uuid>
-          ease-mirror-cli mark-installed <uuid>
-          ease-mirror-cli start [uuid]
-          ease-mirror-cli reset-install [uuid]
+          ghost-mirror-cli list
+          ghost-mirror-cli create <name> [--memory 8] [--disk 20]
+          ghost-mirror-cli delete <uuid>
+          ghost-mirror-cli download-iso
+          ghost-mirror-cli ghost-setup
+          ghost-mirror-cli cloud-provision <ip>
+          ghost-mirror-cli paths
+          ghost-mirror-cli diagnose [uuid]
+          ghost-mirror-cli repair <uuid>
+          ghost-mirror-cli mark-installed <uuid>
+          ghost-mirror-cli start [uuid]
+          ghost-mirror-cli boot-smoke [uuid]
+          ghost-mirror-cli reset-install [uuid]
         """)
     }
 
@@ -84,10 +88,10 @@ struct EaseMirrorCLI {
 
     static func cmdCreate(_ args: [String]) throws {
         guard let name = args.first else {
-            throw EaseMirrorError.processFailed("Usage: create <name> [--memory 8] [--disk 32]")
+            throw EaseMirrorError.processFailed("Usage: create <name> [--memory 8] [--disk 20]")
         }
-        var memory = 8
-        var disk = 32
+        var memory = VMStability.recommendedMemoryGB()
+        var disk = 20
         var i = 1
         while i < args.count {
             if args[i] == "--memory", i + 1 < args.count, let v = Int(args[i + 1]) {
@@ -101,7 +105,13 @@ struct EaseMirrorCLI {
             }
         }
         let iso = GhostCloudBridge.isoExists() ? VMPaths.defaultUbuntuISO.path : nil
-        let vm = try VMStore.shared.create(name: name, cpuCount: 4, memoryGB: memory, diskGB: disk, isoPath: iso)
+        let vm = try VMStore.shared.create(
+            name: name,
+            cpuCount: VMStability.recommendedCPUCount(),
+            memoryGB: memory,
+            diskGB: disk,
+            isoPath: iso
+        )
         try GhostCloudBridge.wireShareFolderForGuest()
         print("Created \(vm.name) → \(vm.id.uuidString)")
     }
@@ -140,19 +150,6 @@ struct EaseMirrorCLI {
         task.resume()
         sema.wait()
         if let failure { throw failure }
-    }
-
-    static func cmdGhostSetup() throws {
-        let result = try GhostCloudBridge.ensureGhostCloudOnMac()
-        print(result.output)
-    }
-
-    static func cmdCloudProvision(_ args: [String]) throws {
-        guard let ip = args.first else {
-            throw EaseMirrorError.processFailed("Usage: cloud-provision <ip>")
-        }
-        let result = try GhostCloudBridge.runScript("provision-cloud-mirror.sh", arguments: [ip])
-        print(result.output)
     }
 
     static func cmdPaths() {
@@ -207,47 +204,78 @@ struct EaseMirrorCLI {
         print("Marked installed. Stop VM → Start again (boots from disk, share enabled).")
     }
 
-    @MainActor
-    static func cmdStart(_ args: [String]) throws {
-        let vm: VMDefinition
-        if let idStr = args.first, let id = UUID(uuidString: idStr) {
-            guard let found = VMStore.shared.get(id: id) else {
-                throw EaseMirrorError.vmNotFound(id)
-            }
-            vm = found
-        } else if let first = VMStore.shared.all().first {
-            vm = first
-        } else {
-            throw EaseMirrorError.processFailed("No mirrors — create one first")
-        }
-
-        try GhostCloudBridge.wireShareFolderForGuest()
-        let mode: VMRunMode = vm.installed
-            ? .run
-            : .install(isoURL: VMPaths.defaultUbuntuISO)
-        let preflight = VMStability.preflight(vm: vm, mode: mode)
-        guard preflight.allOK else {
-            fputs(VMStability.formatReport(preflight) + "\n", stderr)
-            throw EaseMirrorError.configurationInvalid("Preflight failed")
-        }
-
-        let engine = LinuxVMEngine()
-        let sema = DispatchSemaphore(value: 0)
+    static func runOnMainActor(_ body: @escaping @MainActor () async throws -> Void) throws {
         var failure: Error?
+        let sem = DispatchSemaphore(value: 0)
         Task { @MainActor in
             do {
-                try await engine.start(vm: vm, mode: mode)
-                print("VM running: \(vm.name) [\(vm.id.uuidString)]")
+                try await body()
             } catch {
                 failure = error
-                fputs("Start failed: \(error.localizedDescription)\n", stderr)
             }
-            sema.signal()
+            sem.signal()
         }
-        sema.wait()
+        while sem.wait(timeout: .now()) == .timedOut {
+            RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05))
+        }
         if let failure { throw failure }
+    }
+
+    static func cmdStart(_ args: [String]) throws {
+        try runOnMainActor {
+            let engine = LinuxVMEngine()
+            sessionEngine = engine
+            let vm = try resolveVM(args)
+            try GhostCloudBridge.wireShareFolderForGuest()
+            let mode: VMRunMode = vm.installed
+                ? .run
+                : .install(isoURL: VMPaths.defaultUbuntuISO)
+            let preflight = VMStability.preflight(vm: vm, mode: mode)
+            guard preflight.allOK else {
+                fputs(VMStability.formatReport(preflight) + "\n", stderr)
+                throw EaseMirrorError.configurationInvalid("Preflight failed")
+            }
+
+            try await engine.start(vm: vm, mode: mode, headless: true)
+            let msg = "VM running: \(vm.name) [\(vm.id.uuidString)]"
+            print(msg)
+            fputs(msg + "\n", stderr)
+        }
         print("Press Ctrl+C to stop.")
         RunLoop.main.run()
+    }
+
+    static func cmdBootSmoke(_ args: [String]) throws {
+        try runOnMainActor {
+            let vm = try resolveVM(args)
+            try GhostCloudBridge.wireShareFolderForGuest()
+            let mode: VMRunMode = vm.installed
+                ? .run
+                : .install(isoURL: VMPaths.defaultUbuntuISO)
+            let preflight = VMStability.preflight(vm: vm, mode: mode)
+            guard preflight.allOK else {
+                fputs(VMStability.formatReport(preflight) + "\n", stderr)
+                throw EaseMirrorError.configurationInvalid("Preflight failed")
+            }
+
+            let engine = LinuxVMEngine()
+            try await engine.start(vm: vm, mode: mode, headless: true)
+            fputs("BOOT_SMOKE_OK\n", stderr)
+            try await Task.sleep(nanoseconds: 2_000_000_000)
+            await engine.stop()
+            fputs("BOOT_SMOKE_STOPPED\n", stderr)
+        }
+    }
+
+    static func resolveVM(_ args: [String]) throws -> VMDefinition {
+        if let idStr = args.first, let id = UUID(uuidString: idStr),
+           let found = VMStore.shared.get(id: id) {
+            return found
+        }
+        if let first = VMStore.shared.all().first {
+            return first
+        }
+        throw EaseMirrorError.processFailed("No mirrors — create one first")
     }
 
     static func cmdResetInstall(_ args: [String]) throws {
@@ -263,6 +291,6 @@ struct EaseMirrorCLI {
             throw EaseMirrorError.vmNotFound(id)
         }
         try VMStore.shared.resetInstall(id: id)
-        print("Reset \(id.uuidString) — run Start / ease-mirror-cli start to install from ISO")
+        print("Reset \(id.uuidString) — run Start / ghost-mirror-cli start to install from ISO")
     }
 }

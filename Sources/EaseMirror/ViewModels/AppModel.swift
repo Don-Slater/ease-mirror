@@ -1,6 +1,5 @@
 import Combine
-import EaseMirrorCore
-import AppKit
+import GhostMirrorCore
 import Foundation
 
 @MainActor
@@ -10,31 +9,27 @@ final class AppModel: ObservableObject {
     @Published var showCreateWizard = false
     @Published var statusMessage = "Ready"
     @Published var isoReady = GhostCloudBridge.isoExists()
+    @Published var isoSearching = false
     @Published var isoDownloading = false
     @Published var isoProgress: Double = 0
-    @Published var showCloudDesktop = false
-    @Published var cloudDesktopURL: URL?
-    @Published var cloudIP: String = CloudMirrorConfig.ip
-    @Published var ghostURL: String = CloudMirrorConfig.settings.ghostURL
-    @Published var sshUser: String = CloudMirrorConfig.settings.sshUser
-    @Published var sshKeyPath: String = CloudMirrorConfig.settings.sshKeyPath
-    @Published var vncPassword: String = CloudMirrorConfig.settings.vncPassword
-    @Published var showVPSSettings = false
-    @Published var vpsConfigured = FileManager.default.fileExists(atPath: CloudMirrorConfig.envPath().path)
-    @Published var productTier: ProductTier = ProductTier.current
     @Published var showBootError = false
     @Published var bootErrorMessage = ""
+    @Published var showInstructions = false
 
     let engine = LinuxVMEngine()
     private let clipboardBridge = ClipboardBridge()
     @Published var clipboardBridgeActive = false
+    private var bootRepairAttemptedForVM: UUID?
 
     var clipboardLinuxReady: Bool { clipboardBridge.linuxSideReady }
 
     init() {
-        reloadVPSSettings()
         refresh()
+        wireGuestShareQuietly()
         runBootCheck()
+        if !isoReady {
+            Task { await adoptLocalISOIfAvailable(autoTriggered: true) }
+        }
         clipboardBridge.objectWillChange
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.objectWillChange.send() }
@@ -71,6 +66,11 @@ final class AppModel: ObservableObject {
         if selectedID == nil {
             selectedID = mirrors.first?.id
         }
+        wireGuestShareQuietly()
+    }
+
+    private func wireGuestShareQuietly() {
+        try? GhostCloudBridge.wireShareFolderForGuest()
     }
 
     func runBootCheck() {
@@ -84,9 +84,9 @@ final class AppModel: ObservableObject {
         let preflight = VMStability.preflight(vm: vm, mode: mode)
         if preflight.allOK {
             if vm.installed {
-                statusMessage = "Ready — click Start Ubuntu for your Linux PC"
+                statusMessage = "Ready — click Start"
             } else {
-                statusMessage = "Ready — click Install Ubuntu (complete setup in the framed window)"
+                statusMessage = "Ready — click Install Ubuntu"
             }
         } else {
             let failed = preflight.diagnostics.filter { !$0.ok }.map(\.name).joined(separator: ", ")
@@ -99,7 +99,7 @@ final class AppModel: ObservableObject {
             let iso = GhostCloudBridge.isoExists() ? VMPaths.defaultUbuntuISO.path : nil
             let vm = try VMStore.shared.create(
                 name: name,
-                cpuCount: 4,
+                cpuCount: VMStability.recommendedCPUCount(),
                 memoryGB: memoryGB,
                 diskGB: diskGB,
                 isoPath: iso
@@ -114,30 +114,9 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func deleteMirror(_ vm: VMDefinition) async {
-        if engine.activeVMID == vm.id {
-            clipboardBridge.stop()
-            clipboardBridgeActive = false
-            await engine.stop()
-        }
-        do {
-            try VMStore.shared.delete(id: vm.id)
-            if selectedID == vm.id { selectedID = nil }
-            refresh()
-            statusMessage = "Deleted \"\(vm.name)\""
-        } catch {
-            statusMessage = error.localizedDescription
-        }
-    }
-
-    func startSelected() async {
-        guard let vm = selectedMirror else { return }
-        await start(vm)
-    }
-
     func startUbuntu() async {
         if mirrors.isEmpty {
-            createMirror(name: "Ghost Mirror", memoryGB: 4, diskGB: 32)
+            createMirror(name: "Ghost Mirror", memoryGB: VMStability.recommendedMemoryGB(), diskGB: 32)
             refresh()
         }
         guard let vm = selectedMirror ?? mirrors.first else {
@@ -147,10 +126,21 @@ final class AppModel: ObservableObject {
         if selectedID == nil {
             selectedID = vm.id
         }
-        if !vm.installed, !GhostCloudBridge.isoExists() {
-            statusMessage = "Downloading Ubuntu ISO…"
-            downloadISO()
-            return
+        if !vm.installed {
+            let isoAvailable = GhostCloudBridge.isoExists() ||
+                (vm.isoPath.map { FileManager.default.fileExists(atPath: $0) } ?? false)
+            if !isoAvailable {
+                if isoSearching {
+                    statusMessage = "Searching this Mac for an Ubuntu ISO — one moment…"
+                    return
+                }
+                if !(await adoptLocalISOIfAvailable()) {
+                    statusMessage = "Downloading Ubuntu ISO…"
+                    downloadISO()
+                    return
+                }
+                // Adopted and verified — fall through and start as if the ISO was present.
+            }
         }
         await start(vm)
     }
@@ -189,25 +179,33 @@ final class AppModel: ObservableObject {
                 ? "Booting Ubuntu…"
                 : "Loading Ubuntu installer — first boot can take 2–3 minutes"
 
-            Task { @MainActor in
-                do {
-                    try await self.engine.start(vm: vm, mode: mode)
-                    if vm.installed {
-                        self.clipboardBridge.start()
-                        self.clipboardBridgeActive = true
-                        self.statusMessage = "Running — after desktop loads: sudo bash RUN-CLIPBOARD-IN-LINUX.sh"
-                    } else {
-                        self.clipboardBridge.stop()
-                        self.clipboardBridgeActive = false
-                        self.statusMessage = "Install in progress — Mark Installed only after Ubuntu desktop appears"
-                    }
-                } catch {
-                    self.clipboardBridge.stop()
-                    self.clipboardBridgeActive = false
-                    self.statusMessage = error.localizedDescription
-                    self.bootErrorMessage = error.localizedDescription
-                    self.showBootError = true
+            do {
+                try await engine.start(vm: vm, mode: mode)
+                bootRepairAttemptedForVM = nil
+                if vm.installed {
+                    clipboardBridge.start()
+                    clipboardBridgeActive = true
+                    statusMessage = "Running — Ubuntu is ready"
+                } else {
+                    clipboardBridge.stop()
+                    clipboardBridgeActive = false
+                    statusMessage = "Install in progress — Mark Installed only after Ubuntu desktop appears"
                 }
+            } catch {
+                clipboardBridge.stop()
+                clipboardBridgeActive = false
+                if vm.installed, bootRepairAttemptedForVM != vm.id {
+                    bootRepairAttemptedForVM = vm.id
+                    _ = try? VMStability.repairEFI(for: vm.id)
+                    statusMessage = "Boot hiccup — repaired boot settings. Starting again…"
+                    try await Task.sleep(nanoseconds: 800_000_000)
+                    try await engine.start(vm: vm, mode: mode)
+                    clipboardBridge.start()
+                    clipboardBridgeActive = true
+                    statusMessage = "Running — Ubuntu is ready"
+                    return
+                }
+                throw error
             }
         } catch {
             clipboardBridge.stop()
@@ -262,11 +260,42 @@ final class AppModel: ObservableObject {
         guard let vm = selectedMirror else { return }
         do {
             try VMStore.shared.markInstalled(id: vm.id)
+            wireGuestShareQuietly()
             refresh()
-            statusMessage = "Installed — Stop, then Start Ubuntu. Then run clipboard setup in Linux."
+            statusMessage = "Installed — Stop, then Start to boot Ubuntu"
         } catch {
             statusMessage = error.localizedDescription
         }
+    }
+
+    /// Pre-download step: looks for an Ubuntu ISO already on this Mac
+    /// (Downloads, Desktop, GhostMirror.bak, legacy folder) and adopts it so
+    /// first run can skip the multi-GB download. Only checksum-verified files
+    /// are ever adopted; returns false so the caller falls back to downloadISO().
+    @discardableResult
+    func adoptLocalISOIfAvailable(autoTriggered: Bool = false) async -> Bool {
+        let vmISOExists = selectedMirror?.isoPath
+            .map { FileManager.default.fileExists(atPath: $0) } ?? false
+        if GhostCloudBridge.isoExists() || vmISOExists {
+            isoReady = GhostCloudBridge.isoExists()
+            return true
+        }
+        guard !isoSearching else { return false }
+        isoSearching = true
+        statusMessage = "Searching this Mac for an Ubuntu ISO…"
+        let source = await LocalISOFinder.findAndAdopt()
+        isoSearching = false
+        if let source {
+            isoReady = true
+            refresh()
+            statusMessage = "Found existing Ubuntu ISO — verified"
+            NSLog("GhostMirror: adopted verified local ISO from %@", source.path)
+            return true
+        }
+        if autoTriggered {
+            runBootCheck()
+        }
+        return false
     }
 
     func downloadISO() {
@@ -306,182 +335,6 @@ final class AppModel: ObservableObject {
             .store(in: &cancellables)
 
         task.resume()
-    }
-
-    func setupGhostCloud() {
-        Task.detached {
-            do {
-                let result = try GhostCloudBridge.ensureGhostCloudOnMac()
-                await MainActor.run {
-                    self.statusMessage = "Ghost Cloud ready"
-                    _ = result.output
-                }
-            } catch {
-                await MainActor.run {
-                    self.statusMessage = error.localizedDescription
-                }
-            }
-        }
-    }
-
-    func provisionCloudMirror(ip: String) {
-        Task.detached {
-            do {
-                let result = try GhostCloudBridge.runScript("provision-cloud-mirror.sh", arguments: [ip])
-                await MainActor.run {
-                    self.statusMessage = "Cloud mirror provisioned"
-                    _ = result.output
-                }
-            } catch {
-                await MainActor.run {
-                    self.statusMessage = error.localizedDescription
-                }
-            }
-        }
-    }
-
-    func setupCloudDesktop() {
-        let ip = cloudIP.isEmpty ? CloudMirrorConfig.ip : cloudIP
-        Task.detached {
-            do {
-                let result = try GhostCloudBridge.runScript("setup-cloud-desktop.sh", arguments: [ip])
-                await MainActor.run {
-                    self.cloudIP = ip
-                    self.statusMessage = "Linux desktop installed (VNC + noVNC)"
-                    _ = result.output
-                }
-            } catch {
-                await MainActor.run {
-                    self.statusMessage = error.localizedDescription
-                }
-            }
-        }
-    }
-
-    func openCloudDesktop() {
-        if productTier == .cheap {
-            openCloudDesktopInBrowser()
-            return
-        }
-        openCloudDesktopInBrowser()
-    }
-
-    func openCloudDesktopInApp() {
-        let ip = cloudIP.isEmpty ? CloudMirrorConfig.ip : cloudIP
-        statusMessage = "Starting SSH tunnel…"
-        Task.detached {
-            do {
-                _ = try GhostCloudBridge.runScript("tunnel-cloud-vnc.sh", arguments: [ip, "start"])
-                let url = CloudMirrorConfig.novncURL
-                await MainActor.run {
-                    self.cloudDesktopURL = url
-                    self.showCloudDesktop = true
-                    self.statusMessage = "Cloud desktop connected (Linux VNC)"
-                }
-            } catch {
-                await MainActor.run {
-                    self.statusMessage = error.localizedDescription
-                }
-            }
-        }
-    }
-
-    func openCloudDesktopInBrowser(ip: String? = nil) {
-        if let ip, !ip.isEmpty { cloudIP = ip }
-        statusMessage = "Opening cloud desktop in browser…"
-        Task.detached {
-            do {
-                let result = try GhostCloudBridge.runScript("connect-cloud-desktop.sh")
-                await MainActor.run {
-                    self.statusMessage = "Cloud desktop opened in browser"
-                    _ = result.output
-                }
-            } catch {
-                await MainActor.run {
-                    self.statusMessage = error.localizedDescription
-                }
-            }
-        }
-    }
-
-    func openGhostCloud() {
-        NSWorkspace.shared.open(CloudMirrorConfig.ghostURL)
-        statusMessage = "Opened Ghost Cloud"
-    }
-
-    func openCommandBridge() {
-        NSWorkspace.shared.open(CloudMirrorConfig.bridgeURL)
-        statusMessage = "Opened Ghost Cloud command bridge"
-    }
-
-    func openBlackBook() {
-        let url = CloudMirrorConfig.blackBookURL
-        if FileManager.default.fileExists(atPath: url.path) {
-            NSWorkspace.shared.open(url)
-            statusMessage = "Black Book opened"
-        } else {
-            statusMessage = "BLACKBOOK.md not found at \(url.path)"
-        }
-    }
-
-    var vpsFormValid: Bool {
-        !cloudIP.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !ghostURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !sshUser.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !sshKeyPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    func reloadVPSSettings() {
-        let settings = CloudMirrorConfig.settings
-        cloudIP = settings.ip
-        ghostURL = settings.ghostURL
-        sshUser = settings.sshUser
-        sshKeyPath = settings.sshKeyPath
-        vncPassword = settings.vncPassword
-        vpsConfigured = FileManager.default.fileExists(atPath: CloudMirrorConfig.envPath().path)
-    }
-
-    func saveVPSSettings() {
-        let settings = VPSSettings(
-            ip: cloudIP,
-            ghostURL: ghostURL,
-            sshUser: sshUser,
-            sshKeyPath: sshKeyPath,
-            vncPassword: vncPassword
-        )
-        do {
-            try CloudMirrorConfig.save(settings)
-            vpsConfigured = true
-            statusMessage = "VPS details saved"
-        } catch {
-            statusMessage = "Save failed: \(error.localizedDescription)"
-        }
-    }
-
-    func chooseSSHKeyFile() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.title = "Choose SSH private key"
-        panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ssh")
-        if panel.runModal() == .OK, let url = panel.url {
-            sshKeyPath = url.path
-        }
-    }
-
-    func setProductTier(_ tier: ProductTier) {
-        productTier = tier
-        ProductTier.current = tier
-        statusMessage = tier == .cheap ? "Cheap model — scripts do the fiddly bits" : "Full mode — all controls visible"
-    }
-
-    func handleLaunchArguments(_ args: [String]) {
-        if let idx = args.firstIndex(of: "--cloud-desktop"), idx + 1 < args.count,
-           let url = URL(string: args[idx + 1]) {
-            cloudDesktopURL = url
-            showCloudDesktop = true
-        }
     }
 
     private func handleEngineStateChange(_ state: LinuxVMEngine.State) {
