@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Build Ease Mirror and install to /Applications.
+# Build Ghost Mirror and install to /Applications.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_NAME="Ease Mirror"
+APP_NAME="Ghost Mirror"
 SRC="${ROOT}/${APP_NAME}.app"
 DEST="/Applications/${APP_NAME}.app"
 

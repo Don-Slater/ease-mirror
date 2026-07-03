@@ -8,35 +8,22 @@ struct EaseMirrorApp: App {
         WindowGroup("Ghost Mirror") {
             ContentView()
                 .environmentObject(appModel)
-                .frame(minWidth: 960, minHeight: 640)
+                .frame(minWidth: 720, minHeight: 520)
         }
-        .defaultSize(width: 1440, height: 900)
+        .defaultSize(width: 960, height: 640)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("New Local Mirror…") {
+                Button("New mirror…") {
                     appModel.showCreateWizard = true
                 }
                 .keyboardShortcut("n", modifiers: [.command])
             }
             CommandMenu("Ghost Mirror") {
-                Button("VPS Details…") { appModel.showVPSSettings = true }
-                Divider()
-                Button("Terminal Bridge") { appModel.openCommandBridge() }
-                Button("Open Vault") { appModel.openGhostCloud() }
-                Button("Cloud Desktop (browser)") { appModel.openCloudDesktop() }
+                Button("Help…") { appModel.showInstructions = true }
                 Divider()
                 Button("Repair EFI Boot…") { appModel.repairSelectedMirror() }
                 Button("Reset & Install Ubuntu…") {
                     Task { await appModel.resetInstallAndStart() }
-                }
-                Divider()
-                Button("Black Book…") { appModel.openBlackBook() }
-                Divider()
-                Toggle(isOn: Binding(
-                    get: { appModel.productTier == .full },
-                    set: { appModel.setProductTier($0 ? .full : .cheap) }
-                )) {
-                    Text("Full Mode")
                 }
             }
         }

@@ -27,11 +27,11 @@ bash "${ROOT}/scripts/make-app-icon.sh" 2>/dev/null || echo "Icon generation ski
 
 if [[ "$BUILD_CFG" == "release" ]]; then
   swift build -c release
-  BIN="${ROOT}/.build/release/EaseMirror"
+  BIN="${ROOT}/.build/release/GhostMirror"
   CLI="${ROOT}/.build/release/ghost-mirror-cli"
 else
   swift build
-  BIN="${ROOT}/.build/debug/EaseMirror"
+  BIN="${ROOT}/.build/debug/GhostMirror"
   CLI="${ROOT}/.build/debug/ghost-mirror-cli"
 fi
 
@@ -46,8 +46,12 @@ if [[ -f "${ROOT}/Resources/ghost-mirror-logo-replica.png" ]]; then
   cp "${ROOT}/Resources/ghost-mirror-logo-replica.png" \
     "${BUNDLE}/Contents/Resources/ghost-mirror-logo-replica.png"
 fi
+if [[ -f "${ROOT}/Resources/ease-logo-vinyl.png" ]]; then
+  cp "${ROOT}/Resources/ease-logo-vinyl.png" \
+    "${BUNDLE}/Contents/Resources/ease-logo-vinyl.png"
+fi
 
-cp "$BIN" "${BUNDLE}/Contents/MacOS/EaseMirror"
+cp "$BIN" "${BUNDLE}/Contents/MacOS/GhostMirror"
 cp "$CLI" "${BUNDLE}/Contents/MacOS/ghost-mirror-cli"
 cp -R "${ROOT}/scripts/." "${BUNDLE}/Contents/Resources/scripts/"
 chmod +x "${BUNDLE}/Contents/Resources/scripts/"*.sh
@@ -61,9 +65,9 @@ cat >"${BUNDLE}/Contents/Info.plist" <<PLIST
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleExecutable</key>
-  <string>EaseMirror</string>
+  <string>GhostMirror</string>
   <key>CFBundleIdentifier</key>
-  <string>com.easeaudio.easemirror</string>
+  <string>com.easeaudio.ghostmirror</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
@@ -93,7 +97,7 @@ if [[ -n "$CODESIGN_IDENTITY" ]]; then
   codesign --force --options runtime \
     --entitlements "${ROOT}/EaseMirror.entitlements" \
     --sign "$CODESIGN_IDENTITY" \
-    "${BUNDLE}/Contents/MacOS/EaseMirror" \
+    "${BUNDLE}/Contents/MacOS/GhostMirror" \
     "${BUNDLE}/Contents/MacOS/ghost-mirror-cli"
   codesign --force --options runtime \
     --entitlements "${ROOT}/EaseMirror.entitlements" \
@@ -104,7 +108,7 @@ else
   echo "Ad-hoc sign (dev only — set CODESIGN_IDENTITY for release)"
   codesign --force -s - \
     --entitlements "${ROOT}/EaseMirror.entitlements" \
-    "${BUNDLE}/Contents/MacOS/EaseMirror" \
+    "${BUNDLE}/Contents/MacOS/GhostMirror" \
     "${BUNDLE}/Contents/MacOS/ghost-mirror-cli"
   codesign --force -s - \
     --entitlements "${ROOT}/EaseMirror.entitlements" \

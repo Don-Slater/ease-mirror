@@ -2,26 +2,29 @@
 import PackageDescription
 
 let package = Package(
-    name: "EaseMirror",
+    name: "GhostMirror",
     platforms: [.macOS(.v13)],
     products: [
-        .library(name: "EaseMirrorCore", targets: ["EaseMirrorCore"]),
-        .executable(name: "EaseMirror", targets: ["EaseMirror"]),
-        .executable(name: "ghost-mirror-cli", targets: ["EaseMirrorCLI"]),
+        .library(name: "GhostMirrorCore", targets: ["GhostMirrorCore"]),
+        .executable(name: "GhostMirror", targets: ["GhostMirror"]),
+        .executable(name: "ghost-mirror-cli", targets: ["GhostMirrorCLI"]),
     ],
     targets: [
         .target(
-            name: "EaseMirrorCore",
-            path: "Sources/EaseMirrorCore"
+            name: "GhostMirrorCore",
+            path: "Sources/EaseMirrorCore",
+            swiftSettings: [
+                .define("GHOST_MIRROR_DEV", .when(configuration: .debug)),
+            ]
         ),
         .executableTarget(
-            name: "EaseMirror",
-            dependencies: ["EaseMirrorCore"],
+            name: "GhostMirror",
+            dependencies: ["GhostMirrorCore"],
             path: "Sources/EaseMirror"
         ),
         .executableTarget(
-            name: "EaseMirrorCLI",
-            dependencies: ["EaseMirrorCore"],
+            name: "GhostMirrorCLI",
+            dependencies: ["GhostMirrorCore"],
             path: "Sources/EaseMirrorCLI"
         ),
     ]

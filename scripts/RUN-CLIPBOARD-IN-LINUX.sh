@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Clipboard setup — ONLY after Mark Installed + VM restarted in Ease Mirror app.
+# Clipboard setup — ONLY after Mark Installed + VM restarted in Ghost Mirror app.
 set -euo pipefail
 
-TAG="EaseMirrorShare"
-MOUNT="${EASE_MIRROR_SHARE_MOUNT:-$HOME/EaseMirrorShare}"
+TAG="GhostMirrorShare"
+MOUNT="${GHOST_MIRROR_SHARE_MOUNT:-$HOME/GhostMirrorShare}"
 
-echo "Ease Mirror — clipboard setup"
+echo "Ghost Mirror — clipboard setup"
 echo ""
 
 # VirtioFS device only exists after Mark Installed + Stop + Start on Mac.

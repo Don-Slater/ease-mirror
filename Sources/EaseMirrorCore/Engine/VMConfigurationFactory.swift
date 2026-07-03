@@ -70,10 +70,13 @@ enum VMConfigurationFactory {
         config.keyboards = [VZUSBKeyboardConfiguration()]
         config.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
 
+        // Memory balloon — allows host to reclaim VM RAM under pressure.
+        config.memoryBalloonDevices = [VZVirtioTraditionalMemoryBalloonDeviceConfiguration()]
+
         // VirtioFS only after Mark Installed — can kernel-panic during/ before proper boot.
-        if case .run = mode, vm.installed,
-           FileManager.default.fileExists(atPath: shareURL.path) {
-            let share = VZVirtioFileSystemDeviceConfiguration(tag: "EaseMirrorShare")
+        if case .run = mode, vm.installed {
+            try FileManager.default.createDirectory(at: shareURL, withIntermediateDirectories: true)
+            let share = VZVirtioFileSystemDeviceConfiguration(tag: "GhostMirrorShare")
             let sharedDirectory = VZSharedDirectory(url: shareURL, readOnly: false)
             share.share = VZSingleDirectoryShare(directory: sharedDirectory)
             config.directorySharingDevices = [share]

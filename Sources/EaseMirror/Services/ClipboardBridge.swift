@@ -1,5 +1,5 @@
 import AppKit
-import EaseMirrorCore
+import GhostMirrorCore
 import Foundation
 
 /// Mac ↔ Linux clipboard via VirtioFS share files (host_clipboard.txt / guest_clipboard.txt).

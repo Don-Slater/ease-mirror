@@ -1,17 +1,21 @@
 import SwiftUI
 
 enum MirrorTheme {
+    /// Ubuntu aubergine — dark, minimal, Linux-native feel.
+    static let surface = Color(red: 0.11, green: 0.08, blue: 0.12)
+    static let surfaceDeep = Color(red: 0.06, green: 0.04, blue: 0.07)
     static let border = Color.black.opacity(0.98)
-    static let glossTop = Color(white: 0.15)
-    static let glossMid = Color(white: 0.055)
-    static let glossBottom = Color(white: 0.015)
-    static let label = Color.white.opacity(0.92)
-    static let muted = Color.white.opacity(0.46)
-    static let line = Color.white.opacity(0.13)
-    static let buttonFill = Color.white.opacity(0.075)
-    static let buttonFillProminent = Color.white.opacity(0.15)
-    static let buttonStroke = Color.white.opacity(0.24)
-    static let buttonStrokeProminent = Color.white.opacity(0.36)
+    static let glossTop = Color(red: 0.14, green: 0.10, blue: 0.15)
+    static let glossMid = Color(red: 0.09, green: 0.06, blue: 0.10)
+    static let glossBottom = surfaceDeep
+    static let label = Color.white.opacity(0.94)
+    static let muted = Color.white.opacity(0.50)
+    static let line = Color.white.opacity(0.12)
+    static let linuxAccent = Color(red: 0.91, green: 0.33, blue: 0.13) // Ubuntu orange
+    static let buttonFill = Color.white.opacity(0.06)
+    static let buttonFillProminent = linuxAccent.opacity(0.22)
+    static let buttonStroke = Color.white.opacity(0.18)
+    static let buttonStrokeProminent = linuxAccent.opacity(0.55)
     static let fieldFill = Color.black.opacity(0.34)
 }
 
@@ -73,8 +77,8 @@ struct MirrorActionButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(MirrorTheme.label)
+                .font(.system(size: 13, weight: prominent ? .semibold : .medium))
+                .foregroundStyle(prominent ? MirrorTheme.label : MirrorTheme.label.opacity(0.88))
                 .lineLimit(1)
                 .frame(width: width, height: 38)
                 .background {

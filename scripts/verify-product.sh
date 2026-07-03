@@ -3,7 +3,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_NAME="Ease Mirror"
+APP_NAME="Ghost Mirror"
 BUNDLE="${ROOT}/${APP_NAME}.app"
 INSTALLED="/Applications/${APP_NAME}.app"
 DO_INSTALL=0
@@ -73,7 +73,7 @@ PLIST="${TARGET_BUNDLE}/Contents/Info.plist"
 section "Bundle structure"
 check "app bundle exists" test -d "$TARGET_BUNDLE"
 check "Info.plist exists" test -f "$PLIST"
-check "EaseMirror binary exists" test -x "${MACOS}/EaseMirror"
+check "GhostMirror binary exists" test -x "${MACOS}/EaseMirror"
 check "ghost-mirror-cli exists" test -x "${MACOS}/ghost-mirror-cli"
 check "AppIcon.icns bundled" test -f "${RES}/AppIcon.icns"
 check "hero logo PNG bundled" test -f "${RES}/ghost-mirror-logo-replica.png"

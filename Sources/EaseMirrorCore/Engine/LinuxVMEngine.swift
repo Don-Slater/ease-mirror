@@ -14,6 +14,8 @@ public final class LinuxVMEngine: NSObject, ObservableObject {
     }
 
     public static let bootStallWarningSeconds: UInt64 = 45
+    public static let bootCommitFallbackSeconds: UInt64 = 15
+    public static let bootHandshakeTimeoutSeconds: UInt64 = 90
 
     @Published public private(set) var state: State = .idle
     @Published public private(set) var activeVMID: UUID?
@@ -22,6 +24,9 @@ public final class LinuxVMEngine: NSObject, ObservableObject {
     public private(set) var virtualMachine: VZVirtualMachine?
 
     private var bootWatchTask: Task<Void, Never>?
+    private var commitFallbackTask: Task<Void, Never>?
+    private var handshakeTimeoutTask: Task<Void, Never>?
+    private var activeBootMode: VMRunMode?
     private var armedMachine: VZVirtualMachine?
     private var startContinuation: CheckedContinuation<Void, Error>?
 
@@ -43,14 +48,20 @@ public final class LinuxVMEngine: NSObject, ObservableObject {
         }
     }
 
-    /// Stage 1: build config and expose the VM to SwiftUI. Start is deferred until the display attaches.
-    public func start(vm: VMDefinition, mode: VMRunMode) async throws {
-        if isRunning || showsDisplay {
+    /// Build config, attach display, start VM — with fallback if SwiftUI is slow and timeout if stuck.
+    /// When `headless` is true (CLI), commit start immediately instead of waiting for VMContainerView.
+    public func start(vm: VMDefinition, mode: VMRunMode, headless: Bool = false) async throws {
+        if isRunning {
             throw EaseMirrorError.engineBusy
+        }
+
+        if virtualMachine != nil || armedMachine != nil || startContinuation != nil {
+            await forceReset()
         }
 
         cancelBootWatch()
         bootStalled = false
+        activeBootMode = mode
         try VMPaths.ensureLayout()
         let config = try VMConfigurationFactory.makeConfiguration(
             for: vm,
@@ -65,6 +76,13 @@ public final class LinuxVMEngine: NSObject, ObservableObject {
         virtualMachine = machine
         armedMachine = machine
 
+        scheduleCommitFallback()
+        scheduleHandshakeTimeout()
+
+        if headless {
+            commitStartIfNeeded()
+        }
+
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             startContinuation = continuation
         }
@@ -74,6 +92,7 @@ public final class LinuxVMEngine: NSObject, ObservableObject {
     public func commitStartIfNeeded() {
         guard let machine = armedMachine, startContinuation != nil else { return }
         armedMachine = nil
+        cancelCommitFallback()
 
         final class BootGate: @unchecked Sendable {
             var finished = false
@@ -85,6 +104,7 @@ public final class LinuxVMEngine: NSObject, ObservableObject {
                 guard !gate.finished else { return }
                 gate.finished = true
                 self.cancelBootWatch()
+                self.cancelHandshakeTimeout()
                 let continuation = self.startContinuation
                 self.startContinuation = nil
                 switch result {
@@ -125,8 +145,11 @@ public final class LinuxVMEngine: NSObject, ObservableObject {
 
     public func stop() async {
         cancelBootWatch()
+        cancelCommitFallback()
+        cancelHandshakeTimeout()
         bootStalled = false
         armedMachine = nil
+        activeBootMode = nil
         if let continuation = startContinuation {
             startContinuation = nil
             continuation.resume(throwing: EaseMirrorError.engineBusy)
@@ -162,9 +185,76 @@ public final class LinuxVMEngine: NSObject, ObservableObject {
         virtualMachine?.resume(completionHandler: { _ in })
     }
 
+    /// Drop a stuck start so the customer can press Start again.
+    public func forceReset() async {
+        cancelBootWatch()
+        cancelCommitFallback()
+        cancelHandshakeTimeout()
+        bootStalled = false
+        armedMachine = nil
+        activeBootMode = nil
+        if let continuation = startContinuation {
+            startContinuation = nil
+            continuation.resume(throwing: EaseMirrorError.engineBusy)
+        }
+        if let machine = virtualMachine {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                machine.stop { [weak self] _ in
+                    Task { @MainActor in
+                        self?.virtualMachine = nil
+                        self?.activeVMID = nil
+                        self?.state = .stopped
+                        continuation.resume()
+                    }
+                }
+            }
+        } else {
+            state = .stopped
+            activeVMID = nil
+        }
+    }
+
+    private func scheduleCommitFallback() {
+        cancelCommitFallback()
+        commitFallbackTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: Self.bootCommitFallbackSeconds * 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            self.commitStartIfNeeded()
+        }
+    }
+
+    private func handshakeTimeoutSeconds() -> UInt64 {
+        if case .install = activeBootMode { return 180 }
+        return Self.bootHandshakeTimeoutSeconds
+    }
+
+    private func scheduleHandshakeTimeout() {
+        cancelHandshakeTimeout()
+        let timeout = handshakeTimeoutSeconds()
+        handshakeTimeoutTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: timeout * 1_000_000_000)
+            guard !Task.isCancelled, self.startContinuation != nil else { return }
+            await self.forceReset()
+            self.state = .failed(EaseMirrorError.bootTimeout.localizedDescription)
+            let continuation = self.startContinuation
+            self.startContinuation = nil
+            continuation?.resume(throwing: EaseMirrorError.bootTimeout)
+        }
+    }
+
     private func cancelBootWatch() {
         bootWatchTask?.cancel()
         bootWatchTask = nil
+    }
+
+    private func cancelCommitFallback() {
+        commitFallbackTask?.cancel()
+        commitFallbackTask = nil
+    }
+
+    private func cancelHandshakeTimeout() {
+        handshakeTimeoutTask?.cancel()
+        handshakeTimeoutTask = nil
     }
 }
 
@@ -173,7 +263,10 @@ extension LinuxVMEngine: VZVirtualMachineDelegate {
     nonisolated public func guestDidStop(_ virtualMachine: VZVirtualMachine) {
         Task { @MainActor in
             cancelBootWatch()
+            cancelCommitFallback()
+            cancelHandshakeTimeout()
             bootStalled = false
+            activeBootMode = nil
             state = .stopped
             activeVMID = nil
             self.virtualMachine = nil
@@ -183,6 +276,8 @@ extension LinuxVMEngine: VZVirtualMachineDelegate {
     nonisolated public func virtualMachine(_ virtualMachine: VZVirtualMachine, didStopWithError error: Error) {
         Task { @MainActor in
             cancelBootWatch()
+            cancelCommitFallback()
+            cancelHandshakeTimeout()
             bootStalled = false
             state = .failed(error.localizedDescription)
             activeVMID = nil

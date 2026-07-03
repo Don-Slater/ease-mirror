@@ -14,7 +14,7 @@ public struct VMDefinition: Codable, Identifiable, Sendable {
         id: UUID = UUID(),
         name: String,
         cpuCount: Int = 4,
-        memoryGB: Int = 8,
+        memoryGB: Int = 4,
         diskGB: Int = 32,
         createdAt: Date = Date(),
         installed: Bool = false,
@@ -69,7 +69,7 @@ public enum EaseMirrorError: LocalizedError, Sendable {
         case .engineBusy:
             return "A mirror is already running."
         case .bootTimeout:
-            return "Ubuntu boot is taking too long. Use Ghost Mirror → Reset & Install Ubuntu, or run: ease-mirror-cli reset-install <uuid>"
+            return "Ubuntu boot is taking too long. Use Ghost Mirror → Reset & Install Ubuntu, or run: ghost-mirror-cli reset-install <uuid>"
         case let .processFailed(msg):
             return msg
         }

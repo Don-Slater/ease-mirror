@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Ease Mirror — local VM diagnostic + optional repair (quality-first boot).
+# Ghost Mirror — local VM diagnostic + optional repair (quality-first boot).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -16,7 +16,7 @@ FAIL=0
 
 echo ""
 echo "============================================"
-echo "  Ease Mirror — local VM diagnostic"
+echo "  Ghost Mirror — local VM diagnostic"
 echo "  $(date)"
 echo "  Quality-first · stable boot"
 echo "============================================"
@@ -29,8 +29,8 @@ else
   warn "Not Apple Silicon — local VM needs M-series Mac"
 fi
 
-if [[ -x "${ROOT}/Ease Mirror.app/Contents/MacOS/EaseMirror" ]] || [[ -x "/Applications/Ease Mirror.app/Contents/MacOS/EaseMirror" ]]; then
-  pass "Ease Mirror.app"
+if [[ -x "${ROOT}/Ghost Mirror.app/Contents/MacOS/GhostMirror" ]] || [[ -x "/Applications/Ghost Mirror.app/Contents/MacOS/GhostMirror" ]]; then
+  pass "Ghost Mirror.app"
 else
   fail "App missing — run: cd ${ROOT} && ./scripts/build.sh --release"
 fi
@@ -41,16 +41,16 @@ else
   fail "CLI missing — run: cd ${ROOT} && swift build -c release"
 fi
 
-CRASHES=$(ls -1 ~/Library/Logs/DiagnosticReports/EaseMirror-*.ips 2>/dev/null | wc -l | tr -d ' ')
+CRASHES=$(ls -1 ~/Library/Logs/DiagnosticReports/GhostMirror-*.ips 2>/dev/null | wc -l | tr -d ' ')
 if [[ "$CRASHES" -gt 0 ]]; then
   warn "Past app crashes: ${CRASHES} (main-thread VM start was fixed in build)"
 else
-  pass "No EaseMirror crash logs"
+  pass "No GhostMirror crash logs"
 fi
 
 echo ""
 echo "── ISO ──"
-ISO="${HOME}/Library/Application Support/EaseMirror/ISOs/ubuntu-24.04.4-desktop-arm64.iso"
+ISO="${HOME}/Library/Application Support/GhostMirror/ISOs/ubuntu-24.04.4-desktop-arm64.iso"
 if [[ -f "$ISO" ]]; then
   SZ=$(stat -f%z "$ISO" 2>/dev/null || stat -c%s "$ISO")
   if [[ "$SZ" -gt 2500000000 ]]; then
@@ -74,7 +74,7 @@ if [[ -x "$CLI" ]]; then
       id="${line%%$'\t'*}"
       rest="${line#*$'\t'}"
       [[ -z "$id" || "$id" == "$line" ]] && continue
-      VM_DIR="${HOME}/Library/Application Support/EaseMirror/VMs/${id}"
+      VM_DIR="${HOME}/Library/Application Support/GhostMirror/VMs/${id}"
       if [[ -f "${VM_DIR}/disk.img" ]]; then
         pass "disk.img ($id)"
       else
@@ -95,7 +95,7 @@ else
 fi
 
 echo ""
-echo "── Rules (Ease Audio quality) ──"
+echo "── Rules (Ghost Mirror quality) ──"
 echo "  • Install: lighter RAM/CPU — no share folder"
 echo "  • After Mark Installed: full power + clipboard"
 echo "  • Kernel panic during install? Run: bash ${ROOT}/scripts/diagnose-local-vm.sh --repair"
@@ -104,7 +104,7 @@ echo ""
 echo "============================================"
 if [[ "$FAIL" -eq 0 ]]; then
   echo "  LOCAL VM: PASS — open app and Start"
-  echo "  open \"/Applications/Ease Mirror.app\""
+  echo "  open \"/Applications/Ghost Mirror.app\""
 else
   echo "  LOCAL VM: ${FAIL} issue(s) — fix above"
 fi

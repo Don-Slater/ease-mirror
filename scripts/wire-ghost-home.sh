@@ -6,7 +6,7 @@ GHOST_USER="${USER:-ubuntu}"
 GHOST_HOME="$(getent passwd "$GHOST_USER" 2>/dev/null | cut -d: -f6 || echo "$HOME")"
 MIRROR_HOME="${GHOST_HOME}/GhostHome"
 
-echo "=== Ease Mirror — Ghost Home ==="
+echo "=== Ghost Mirror — Ghost Home ==="
 
 mkdir -p "$MIRROR_HOME"/{Documents,Downloads,Projects}
 
@@ -33,7 +33,7 @@ if [[ ! -d "$IPFS_PATH" ]]; then
 fi
 
 systemctl --user enable ipfs 2>/dev/null || true
-nohup ipfs daemon >/tmp/ipfs-ease-mirror.log 2>&1 &
+nohup ipfs daemon >/tmp/ipfs-ghost-mirror.log 2>&1 &
 sleep 2
 
 mkdir -p "${GHOST_HOME}/.ghostcloud"
@@ -41,8 +41,8 @@ ln -sfn "$MIRROR_HOME/Documents" "${GHOST_HOME}/Documents"
 ln -sfn "$MIRROR_HOME/Downloads" "${GHOST_HOME}/Downloads"
 ln -sfn "$MIRROR_HOME/Projects" "${GHOST_HOME}/Projects"
 
-cat >"${GHOST_HOME}/.ghostcloud/ease-mirror.info" <<INFO
-product=Ease Mirror
+cat >"${GHOST_HOME}/.ghostcloud/ghost-mirror.info" <<INFO
+product=Ghost Mirror
 ghost_home=${MIRROR_HOME}
 wired_at=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 INFO
@@ -52,5 +52,3 @@ echo "Ghost Home wired:"
 echo "  ${MIRROR_HOME}"
 echo "  Documents/Downloads/Projects → GhostHome"
 echo ""
-echo "On your Mac, sync with: gc-store ~/path/to/file"
-echo "Or: ghostcloud list"

@@ -1,9 +1,10 @@
+import Darwin
 import Foundation
 
 public final class VMStore: @unchecked Sendable {
     public static let shared = VMStore()
 
-    private let queue = DispatchQueue(label: "com.easeaudio.easemirror.vmstore")
+    private let queue = DispatchQueue(label: "com.easeaudio.ghostmirror.vmstore")
     private var cache: [UUID: VMDefinition] = [:]
 
     private init() {
@@ -91,10 +92,33 @@ public final class VMStore: @unchecked Sendable {
         let fm = FileManager.default
         if fm.fileExists(atPath: diskURL.path) { return }
 
-        fm.createFile(atPath: diskURL.path, contents: nil)
-        let handle = try FileHandle(forWritingTo: diskURL)
-        defer { try? handle.close() }
-        let size = vm.diskBytes
-        try handle.truncate(atOffset: size)
+        guard fm.createFile(atPath: diskURL.path, contents: nil) else {
+            throw EaseMirrorError.diskCreationFailed("Could not create disk file")
+        }
+        let fd = open(diskURL.path, O_RDWR)
+        guard fd >= 0 else {
+            throw EaseMirrorError.diskCreationFailed("Could not open disk file")
+        }
+        defer { close(fd) }
+        let size = Int64(vm.diskBytes)
+
+        // Force real block pre-allocation on APFS via F_PREALLOCATE
+        var fst = fstore_t(
+            fst_flags: UInt32(F_ALLOCATECONTIG),
+            fst_posmode: Int32(F_PEOFPOSMODE),
+            fst_offset: 0,
+            fst_length: size,
+            fst_bytesalloc: 0
+        )
+        // Try contiguous first, fall back to non-contiguous
+        if fcntl(fd, F_PREALLOCATE, &fst) == -1 {
+            fst.fst_flags = UInt32(F_ALLOCATEALL)
+            fcntl(fd, F_PREALLOCATE, &fst)
+        }
+
+        // Set the file size
+        guard ftruncate(fd, size) == 0 else {
+            throw EaseMirrorError.diskCreationFailed("Could not set disk size")
+        }
     }
 }
