@@ -1,121 +1,75 @@
-<p align="center">
-  <img src="Resources/ghost-mirror-logo-replica.png" alt="Ghost Mirror" width="520">
-</p>
+# Ghost Mirror
 
-<p align="center">
-  <strong>Your Linux PC. Mirrored on Mac.</strong><br>
-  <sub>Ghost Mirror™ · Apple Silicon</sub>
-</p>
+A small SwiftUI Mac app for running Ubuntu virtual machines on Apple Silicon.
+Uses Apple's Virtualization.framework directly. No wrappers, no QEMU, no
+extra runtimes. Just a lightweight UI over what macOS already ships.
 
-<p align="center">
-  <a href="#install">Install</a> ·
-  <a href="#first-run">First run</a> ·
-  <a href="#daily-use">Daily use</a> ·
-  <a href="#troubleshooting">Help</a>
-</p>
-
-<p align="center">
-  <img src="https://img.shields.io/badge/macOS-13%2B-blue" alt="macOS 13+">
-  <img src="https://img.shields.io/badge/Apple%20Silicon-M1%2B-black" alt="Apple Silicon">
-  <img src="https://img.shields.io/badge/Swift-5.9-orange" alt="Swift 5.9">
-</p>
+**Status:** early alpha. Source-only. Built for people comfortable cloning
+a repo and running a build script. If you want a signed download, come back
+later.
 
 ---
 
-**Ghost Mirror** is a native macOS app — Ubuntu on Apple Silicon via Apple's Virtualization framework. Near-native speed. One window. Your Linux desk on your Mac.
+## What it does
 
-| What it does |
-|--------------|
-| **Local Mirror** — Ubuntu ARM64 desktop in a window on your Mac |
-| **Near-native** — Apple Virtualization, not emulation |
-| **Producer-ready** — dev tools, terminals, Linux workflows beside Logic |
+- Boots Ubuntu 24.04 ARM64 as a virtual machine on Apple Silicon Macs
+- Downloads the ISO from cdimage.ubuntu.com and verifies the SHA-256
+- Manages VM disk images and configuration
+- Simple, focused UI — one VM, running
+
+## What it doesn't do (yet)
+
+- Not signed. You build it yourself.
+- Not sandboxed for App Store distribution.
+- No multi-VM management yet.
+- No shared folders between host and guest.
+- No snapshots.
+
+## What it isn't
+
+Not a UTM replacement. UTM is free, mature, supports many more architectures,
+and does more things. Ghost Mirror is smaller, focused on one workflow
+(Ubuntu on Apple Silicon), and shipped for people who prefer minimal apps.
+Use whichever fits.
 
 ---
 
 ## Requirements
 
-- Apple Silicon Mac (M1 or later)
-- macOS 13 Ventura or newer
-- Xcode 15+ or Swift 5.9 (`xcode-select --install`)
-- ~10 GB free disk (app + Ubuntu ISO ~3 GB + VM disk 32 GB sparse)
+- macOS 13 Ventura or later
+- Apple Silicon (M1/M2/M3/M4 — Intel Macs not supported by Virtualization.framework's Linux path)
+- Xcode Command Line Tools installed (`xcode-select --install`)
+- ~10 GB free disk space for Ubuntu ISO + VM disk
 
----
-
-## Install
+## Build & run
 
 ```bash
-git clone https://github.com/Don-Slater/ghost-mirror.git
+git clone https://github.com/markslater/ghost-mirror
 cd ghost-mirror
-./scripts/build.sh --release
+scripts/build.sh --release
+open build/GhostMirror.app
 ```
 
-If macOS blocks the app:
+First launch will offer to download the Ubuntu ISO (~6 GB, one time).
 
-```bash
-xattr -cr "Ghost Mirror.app"
-open "Ghost Mirror.app"
-```
+## Known issues
 
----
+- URLSession temp-file race in the ISO download path can cause verification failures on flaky connections. Retry usually works.
+- ISO download progress isn't currently rendered in the UI — it's downloading, you just can't see it.
+- Occasional slow first-boot on 8 GB Macs. 16 GB recommended.
 
-## First run
+## License
 
-1. Open **Ghost Mirror**
-2. Click **Download ISO** (~3 GB, Ubuntu 24.04 ARM64)
-3. Click **Start** — install Ubuntu in the window
-4. When desktop appears, click **Mark Installed**
-5. **Stop**, then **Start** again — boots from disk
+MIT. See [LICENSE](LICENSE).
 
-Default VM: **4 GB RAM**, **32 GB disk** (sparse — grows as you use it).
+## Support the project
 
-Data lives on your Mac:
+If Ghost Mirror is useful to you and you'd like to buy me a coffee, there's
+a Sponsor button on this repo. Ko-fi and GitHub Sponsors both work. No
+pressure — the app is and will remain free.
 
-| Item | Location |
-|------|----------|
-| Ubuntu ISO | `~/Library/Application Support/GhostMirror/ISOs/` |
-| VM disk | `~/Library/Application Support/GhostMirror/VMs/` |
+## Author
 
----
-
-## Daily use
-
-| Action | How |
-|--------|-----|
-| Start Linux | **Start** |
-| Stop Linux | **Stop** |
-| Fix boot | **Repair Boot** or `Diagnose Local VM.command` |
-
-### CLI (optional)
-
-```bash
-.build/release/ghost-mirror-cli list
-.build/release/ghost-mirror-cli create "My Mirror" --memory 4 --disk 32
-.build/release/ghost-mirror-cli download-iso
-```
-
----
-
-## Troubleshooting
-
-| Problem | Fix |
-|---------|-----|
-| App won't open | `xattr -cr "Ghost Mirror.app"` |
-| ISO missing | **Download ISO** in app or `bash scripts/download-ubuntu-iso.sh` |
-| VM won't boot | **Repair Boot** or `bash scripts/diagnose-local-vm.sh` |
-
----
-
-## More docs
-
-| File | Contents |
-|------|----------|
-| [SETUP.md](./SETUP.md) | Extended setup |
-| [COMMANDS.md](./COMMANDS.md) | Copy-paste commands |
-
----
-
-© **Ghost Mirror™**
-
-VM patterns derived from Apple's Virtualization sample (Apple Sample Code License).
-
-**Ghost Mirror** — tools for producers who ship.
+Built by Mark Slater at [Ease Audio](https://easeaudio.com). Ghost Mirror is
+part of a small suite of Mac tools for producers and developers who like
+minimal apps.
