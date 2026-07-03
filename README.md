@@ -47,7 +47,7 @@ Use whichever fits.
 git clone https://github.com/markslater/ghost-mirror
 cd ghost-mirror
 scripts/build.sh --release
-open build/GhostMirror.app
+open "Ghost Mirror.app"
 ```
 
 First launch will offer to download the Ubuntu ISO (~6 GB, one time).
