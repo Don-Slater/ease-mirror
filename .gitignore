@@ -1,24 +1,31 @@
-# Build
-.build/
-.swiftpm/
-*.dSYM/
-*.swiftmodule
-
-# App bundles — build with ./scripts/build.sh
-*.app/
-
 # macOS
 .DS_Store
-*.xcuserstate
+.AppleDouble
+.LSOverride
+Icon?
 
-# Local / private config (never publish)
-.ben_studio/
-ghost_mirror_cloud.env
-*.local.env
+# Xcode / SwiftPM
+build/
+dist/
+.build/
+Products/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+.swiftpm/xcuserdata/
+.swiftpm/configuration/
+Package.pins
 
-# Internal handoff (optional — keep out of public repo)
-CURSOR_HANDOFF.md
-CURSOR_DIAGNOSTIC_REPORT.md
+# Private / dev-internal
+.private/
+*.env
+*_key.txt
+*_key
+*_secret*
+*_cred*
+NOTES.md
+TODO_private.md
 
-# User VM data lives outside repo:
-# ~/Library/Application Support/EaseMirror/
+# Editor
+.vscode/
+.idea/
+*.swp
