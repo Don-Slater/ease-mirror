@@ -29,3 +29,8 @@ TODO_private.md
 .vscode/
 .idea/
 *.swp
+
+# Built app bundles (output at repo root)
+*.app/
+Ghost Mirror.app/
+Ease Mirror.app/
